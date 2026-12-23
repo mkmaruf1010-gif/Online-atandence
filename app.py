@@ -74,6 +74,11 @@ def load_courses():
         return pd.DataFrame()
 
 
+@st.cache_data(ttl=10)
+def load_scans():
+    return pd.DataFrame(sheet.worksheet("Scans").get_all_records())
+
+
 st.title("OASIS")
 st.markdown("---")
 
@@ -169,6 +174,16 @@ if menu == "Mark Attendance":
 
             att_date = st.date_input("Select Date", value=date.today())
 
+            if st.button("Refresh RFID scans"):
+                load_scans.clear()
+            df_scans = load_scans()
+            scanned_ids = set()
+            if not df_scans.empty:
+                today_scans = df_scans[df_scans["Date"].astype(str) == str(att_date)]
+                scanned_ids = set(today_scans["Student ID"].astype(str).str.strip())
+                st.dataframe(today_scans, use_container_width=True)
+            st.caption(f"RFID scans on {att_date}: {len(scanned_ids)}")
+
             st.markdown(f"### Student List for {selected_year} - {selected_course}")
             st.info("Check the box next to the student if they are **Present**. (Unchecked means **Absent**)")
 
@@ -223,8 +238,8 @@ if menu == "Mark Attendance":
                         with col1:
                             is_present = st.checkbox(
                                 "Present",
-                                value=False,
-                                key=f"att_{s_id}",
+                                value=s_id in scanned_ids,
+                                key=f"att_{att_date}_{s_id}_{s_id in scanned_ids}",
                                 label_visibility="collapsed",
                             )
                         with col2:
@@ -243,35 +258,21 @@ if menu == "Mark Attendance":
                     submitted = st.form_submit_button("Save Attendance", use_container_width=True)
 
                     if submitted:
-                        df_attendance = load_attendance()
-
-                        if not df_attendance.empty and "Date" in df_attendance.columns:
-                            rows_to_save = [
-                                df_attendance.columns.tolist()
-                            ] + df_attendance.values.tolist()
-                        else:
-                            rows_to_save = [["Date", "Course", "Student ID", "Name", "Status"]]
-
-                        for s_id, data in attendance_status.items():
-                            rows_to_save.append(
-                                [
-                                    str(att_date),
-                                    str(selected_course),
-                                    str(s_id),
-                                    str(data["Name"]),
-                                    str(data["Status"]),
-                                ]
-                            )
-
-                        attendance_worksheet.clear()
-                        attendance_worksheet.update(rows_to_save)
-                        
-                        # ক্যাশ ক্লিয়ার করা
-                        st.cache_data.clear()
-                        
-                        st.success(
-                            f"Attendance successfully saved to Google Sheets for {selected_course} on {att_date}!"
+                        already = any(
+                            str(r.get("Date")) == str(att_date)
+                            and str(r.get("Course")) == str(selected_course)
+                            and str(r.get("Student ID")) in attendance_status
+                            for r in attendance_worksheet.get_all_records()
                         )
+                        if already:
+                            st.error("Attendance for this course and date is already saved.")
+                        else:
+                            attendance_worksheet.append_rows([
+                                [str(att_date), str(selected_course), s_id, d["Name"], d["Status"]]
+                                for s_id, d in attendance_status.items()
+                            ])
+                            st.cache_data.clear()
+                            st.success(f"Attendance saved for {selected_course} on {att_date}!")
 
 # -------------------------------------------------------------
 # 2. REGISTER STUDENT (WITH BULK EXCEL / CSV UPLOAD)
